@@ -10,24 +10,25 @@
 //
 // # Status
 //
-// Tranche T7b implements the machinery of docs/spec/emit-gha.md: the typed
+// The emitter implements the machinery of docs/spec/emit-gha.md: the typed
 // document model, the YAML writer with its element recorder, the conservation
-// walker and the INV-12 checks. The mapping rules themselves are still
-// missing, so Emit writes the section 2.5 placeholder document: the fixed
-// scaffolding plus one placeholder job per IR job whose step names the
-// registered code of the content the emitter cannot convert. Every IR node
-// and present section 1.2 feature keeps exactly one not-yet-mapped
-// disposition. The mapping rules land in T7c to T7f (triggers, runners,
-// checkout, run steps, variables, conditions); they change this file's body,
-// not its caller.
+// walker and the INV-12 checks. Emit dispatches the registered mappers of
+// internal/dialect/githubactions/emit/mapping (triggers, runners, permissions,
+// checkout, variables, secrets); the concerns without a mapper yet (steps,
+// step options, conditions) keep the section 2.5 placeholder document: every
+// unclaimed IR node and present section 1.2 feature keeps exactly one
+// not-yet-mapped disposition. Later mapping tranches change the registry, not
+// this file's callers.
 package emit
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/HarnageaGabriel/trasloco/internal/catalog"
 	"github.com/HarnageaGabriel/trasloco/internal/diag"
+	"github.com/HarnageaGabriel/trasloco/internal/dialect/githubactions/emit/mapping"
 	"github.com/HarnageaGabriel/trasloco/internal/dialect/githubactions/emit/model"
 	"github.com/HarnageaGabriel/trasloco/internal/ir"
 )
@@ -191,26 +192,32 @@ type Result struct {
 // The pipeline is validated input: Emit does not re-validate it and never
 // panics. A nil pipeline carries no nodes, so the result is blocked and empty.
 //
-// T7b implements no mapping rules (see the package comment). Emit therefore
-// renders the section 2.5 placeholder file: the scaffolding of section 4.1
-// (name, the synthesized workflow_dispatch event, the deny-all permissions,
-// jobs) and one placeholder job per IR job. Every IR node keeps the
-// not-yet-mapped disposition its spec rules prescribe; every present
+// Emit dispatches the registered mapping mappers (mapping.Dispatch) with the
+// action lock pinned to the checkout concern. Every IR node no mapper claims
+// keeps the not-yet-mapped disposition its spec rules prescribe; every present
 // out-of-scope feature keeps the disposition its master-table row assigns.
-// A pipeline without jobs yields no file (TRL-EMIT-0001, section 2.2);
-// Options.Strict suppresses the file when an error-severity diagnostic was
-// collected. T7b results are always blocked, because
-// no node is truly converted yet: the emitted pipeline disposition only
-// claims the scaffolding.
+// A job the Runners concern placeholdered keeps the section 2.5 failing
+// placeholder body: claims and fragments inside it revert to the emitter
+// defaults (issue #121). A pipeline without jobs yields no file
+// (TRL-EMIT-0001, section 2.2); Options.Strict suppresses the file when an
+// error-severity diagnostic was collected. Results stay blocked until every
+// concern has a mapper.
 //
 // A conservation violation (INV-12), a naming inventory miss or an
 // unparseable file is an internal defect: the result reports TRL-EMIT-0002,
 // yields no file and blocks (never a panic, never a silent drop).
 // Diagnostics are attributed to the origin of the IR node that caused them
 // (ADR 0003) and carry identifiers only, never literal source values (INV-05).
-//
-//nolint:revive // The lock is consumed by later mapping tranches; T7b renders none of its keys.
 func Emit(pipeline *ir.Pipeline, actions catalog.ActionsLock, naming Naming, options Options, findings *diag.Collector) Result {
+	return emitMapped(pipeline, naming, options, findings, func(p *ir.Pipeline) (mapping.Output, error) {
+		return mapping.Dispatch(p, actions)
+	})
+}
+
+// emitMapped is Emit with the mapper dispatch injected, so tests can run fake
+// mappers. With a dispatch that claims nothing the output is the placeholder
+// document of T7b, byte for byte.
+func emitMapped(pipeline *ir.Pipeline, naming Naming, options Options, findings *diag.Collector, dispatch func(*ir.Pipeline) (mapping.Output, error)) Result {
 	if pipeline == nil {
 		return Result{Blocked: true}
 	}
@@ -221,28 +228,60 @@ func Emit(pipeline *ir.Pipeline, actions catalog.ActionsLock, naming Naming, opt
 		dispositions, diagnostics := requirementOutcomes(requirements, outcomeContext{
 			note: note, message: message, noFile: true, nameUnrepresentable: nameUnrepresentable,
 		})
-		return assembledResult(nil, nil, dispositions, diagnostics, findings)
+		return assembledResult(nil, nil, dispositions, diagnostics, nil, findings)
 	}
 	if len(pipeline.Jobs) == 0 {
 		return noFile(pipelineNoteNoJobs, "")
 	}
 
-	files, elements, failure := renderPlaceholderDocument(pipeline, naming)
+	mapped, err := dispatch(pipeline)
+	if err != nil {
+		return noFile(pipelineNoteInternal, internalFailureMessage)
+	}
+	mapped = dropPlaceholderJobClaims(pipeline, mapped)
+	merged, err := mergeFragments(mapped.Fragments)
+	if err != nil {
+		return noFile(pipelineNoteInternal, internalFailureMessage)
+	}
+	files, elements, failure := renderDocument(pipeline, naming, merged)
 	if failure != nil {
 		// The detail may embed source names (INV-05); it stays out of the
 		// diagnostic.
 		return noFile(pipelineNoteInternal, internalFailureMessage)
 	}
+	claimed := claimedOutcomes(mapped)
 	dispositions, diagnostics := requirementOutcomes(requirements, outcomeContext{
-		note: pipelineNoteEmitted, nameUnrepresentable: nameUnrepresentable,
+		note: pipelineNoteEmitted, nameUnrepresentable: nameUnrepresentable, claimed: claimed,
 	})
+	if claimedCount(dispositions, claimed) != len(claimed) {
+		// A mapper claimed an ID that is not an IR node or feature.
+		return noFile(pipelineNoteInternal, internalFailureMessage)
+	}
 	if options.Strict && hasErrorDiagnostic(diagnostics) {
 		return noFile(pipelineNoteStrict, "")
 	}
 	if err := checkConservation(requirements, dispositions, elements, len(files)); err != nil {
 		return noFile(pipelineNoteInternal, internalFailureMessage)
 	}
-	return assembledResult(files, elements, dispositions, diagnostics, findings)
+	return assembledResult(files, elements, dispositions, diagnostics, sortedSecrets(merged.requiredSecrets), findings)
+}
+
+// sortedSecrets returns the sorted, de-duplicated secret names of one
+// emission (emit-gha.md 2.2 rule 5, INV-01). A nil input stays nil so a
+// pipeline without secret references reports none.
+func sortedSecrets(names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	sorted := append([]string(nil), names...)
+	sort.Strings(sorted)
+	unique := sorted[:1]
+	for _, name := range sorted[1:] {
+		if name != unique[len(unique)-1] {
+			unique = append(unique, name)
+		}
+	}
+	return unique
 }
 
 // internalFailureMessage is the fixed message of an internal emitter defect.
@@ -273,6 +312,10 @@ type outcomeContext struct {
 	// nameUnrepresentable reports a pipeline name containing the GitHub
 	// expression delimiter (emit-gha.md section 5.13).
 	nameUnrepresentable bool
+	// claimed holds the mapper outcomes by qualified ID; they replace the
+	// not-yet-mapped outcome of the same ID. It is only looked up, never
+	// iterated.
+	claimed map[string]mapping.Outcome
 }
 
 // pipelineNoteKind says why a result has no emitted file, if it has none at
@@ -302,6 +345,13 @@ func requirementOutcomes(requirements []requirement, context outcomeContext) ([]
 	dispositions := make([]Disposition, 0, len(requirements))
 	diagnostics := make([]diag.Diagnostic, 0, len(requirements)+8)
 	for _, r := range requirements {
+		if outcome, ok := context.claimed[r.ID]; ok {
+			dispositions = append(dispositions, Disposition{
+				ID: r.ID, Kind: DispositionKind(outcome.Disposition.Kind), Fidelity: outcome.Disposition.Fidelity,
+			})
+			diagnostics = append(diagnostics, outcome.Diagnostics...)
+			continue
+		}
 		dispositions = append(dispositions, requirementDisposition(r, context))
 		diagnostics = append(diagnostics, requirementFindings(r, context)...)
 	}
@@ -343,6 +393,10 @@ func requirementDisposition(r requirement, context outcomeContext) Disposition {
 	case "job", "step":
 		if context.noFile {
 			return noFilePlaceholder(r)
+		}
+		if r.Kind == "step" {
+			rule := stepKindRule(r.StepKind)
+			return Disposition{ID: r.ID, Kind: rule.kind, Fidelity: rule.fidelity}
 		}
 		return Disposition{ID: r.ID, Kind: DispositionPlaceholder, Fidelity: diag.FidelityNeedsManual}
 	default:
@@ -407,10 +461,7 @@ func requirementFindings(r requirement, context outcomeContext) []diag.Diagnosti
 		}
 		return findings
 	case "step":
-		if r.StepKind == ir.StepAction {
-			return []diag.Diagnostic{newFinding(actionTaskCode, r)}
-		}
-		return []diag.Diagnostic{newFinding(manualConversionCode, r)}
+		return []diag.Diagnostic{newFinding(stepKindRule(r.StepKind).code, r)}
 	default:
 		return []diag.Diagnostic{newFinding(manualConversionCode, r)}
 	}
@@ -454,13 +505,11 @@ func ruleForFeature(nodeKind string, feature string) featureRule {
 	switch {
 	case nodeKind == "pipeline" && feature == "concurrency":
 		return featureRule{DispositionDropped, unsupportedConstructCode, diag.FidelityUnsupported}
-	case nodeKind == "job" && feature == "permissions":
-		return featureRule{DispositionDropped, permissionWideningCode, diag.FidelityApproximated}
 	case nodeKind == "job":
 		// container, services, matrix, deployment, outputs, uses, concurrency
 		// (emit-gha.md master table, job features row: the job placeholder
 		// replaces the whole job body).
-		return featureRule{DispositionPlaceholder, manualConversionCode, diag.FidelityNeedsManual}
+		return jobFeatureRule(feature)
 	case nodeKind == "step":
 		// checkout-path, checkout-repository, run-operations (sections 5.6 to
 		// 5.8: the step placeholder replaces the step).
@@ -503,11 +552,11 @@ type internalFailure struct{ err error }
 // the runner itself is the problem; in T7b no runner is mapped).
 const placeholderRunsOn = "ubuntu-24.04"
 
-// renderPlaceholderDocument writes the placeholder document of section 2.5:
+// renderDocument writes the placeholder document of section 2.5:
 // the scaffolding of section 4.1 and one placeholder job per IR job. It
 // returns the file plus its output elements, in file traversal order, or the
 // internal defect that stopped it.
-func renderPlaceholderDocument(pipeline *ir.Pipeline, naming Naming) ([]File, []OutputElement, *internalFailure) {
+func renderDocument(pipeline *ir.Pipeline, naming Naming, merged mergedFragments) ([]File, []OutputElement, *internalFailure) {
 	namingMaps := namingMaps{}
 	fileName, err := naming.WorkflowFile(pipeline.Name)
 	if err != nil {
@@ -538,16 +587,34 @@ func renderPlaceholderDocument(pipeline *ir.Pipeline, naming Naming) ([]File, []
 	if pipeline.Name != "" && !strings.Contains(pipeline.Name, "${{") {
 		writer.writeName(pipelineID, pipeline.Name)
 	}
-	writer.writeWorkflowDispatch(pipelineID)
+	if len(merged.workflow.on.keys) > 0 {
+		writer.workflow.On = merged.workflow.on.node()
+		writer.record(pipelineID, "/on")
+		writer.recordEntries("/on", &merged.workflow.on)
+	} else {
+		writer.writeWorkflowDispatch(pipelineID)
+	}
+	// INV-02: mergeFragments rejects any top-level permission entry, so the
+	// deny-all mapping is always the emitter's own.
 	writer.writeWorkflowPermissions(pipelineID)
+	if len(merged.workflow.env.keys) > 0 {
+		writer.workflow.Env = merged.workflow.env.node()
+		writer.record(pipelineID, "/env")
+		writer.recordEntries("/env", &merged.workflow.env)
+	}
 	writer.startJobs(pipelineID)
 	for index, job := range pipeline.Jobs {
-		writer.writePlaceholderJob(qualifyID("job", job.ID), namingMaps.jobIDs[job.ID], model.Job{
+		base := model.Job{
 			Name:        jobDisplayName(job),
 			Permissions: model.EmptyMap(),
 			Needs:       needs[index],
 			RunsOn:      placeholderRunsOn,
-		}, manualConversionCode, originLine(job.Origin))
+		}
+		if mapped := merged.jobs[job.ID]; mapped != nil {
+			writer.writeMappedJob(qualifyID("job", job.ID), namingMaps.jobIDs[job.ID], job, base, mapped)
+			continue
+		}
+		writer.writePlaceholderJob(qualifyID("job", job.ID), namingMaps.jobIDs[job.ID], base, manualConversionCode, originLine(job.Origin))
 	}
 	data, elements, err := writer.finalize()
 	if err != nil {
@@ -665,7 +732,7 @@ func originLine(origin *ir.Origin) int {
 // the result. Dispositions and diagnostics were produced in ID byte order
 // (INV-01), and T7b results are always blocked: no node is really converted
 // yet.
-func assembledResult(files []File, elements []OutputElement, dispositions []Disposition, diagnostics []diag.Diagnostic, findings *diag.Collector) Result {
+func assembledResult(files []File, elements []OutputElement, dispositions []Disposition, diagnostics []diag.Diagnostic, requiredSecrets []string, findings *diag.Collector) Result {
 	if findings != nil {
 		for _, finding := range diagnostics {
 			findings.Add(finding)
@@ -676,7 +743,28 @@ func assembledResult(files []File, elements []OutputElement, dispositions []Disp
 		Diagnostics:     diagnostics,
 		Dispositions:    dispositions,
 		OutputElements:  elements,
-		RequiredSecrets: nil,
+		RequiredSecrets: requiredSecrets,
 		Blocked:         true,
 	}
+}
+
+// claimedOutcomes indexes the mapper outcomes by qualified ID.
+func claimedOutcomes(mapped mapping.Output) map[string]mapping.Outcome {
+	claimed := make(map[string]mapping.Outcome, len(mapped.Outcomes))
+	for _, outcome := range mapped.Outcomes {
+		claimed[outcome.Disposition.ID] = outcome
+	}
+	return claimed
+}
+
+// claimedCount counts the dispositions that came from a mapper claim, so an
+// ID that matches no requirement is detected.
+func claimedCount(dispositions []Disposition, claimed map[string]mapping.Outcome) int {
+	count := 0
+	for _, disposition := range dispositions {
+		if _, ok := claimed[disposition.ID]; ok {
+			count++
+		}
+	}
+	return count
 }

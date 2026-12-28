@@ -269,11 +269,20 @@ func (s *stepPlan) precondition(op program.Operation) {
 	v := s.find(op.Input)
 	switch op.Kind {
 	case "guard":
+		if op.Unless != nil {
+			unless, unlessOK := s.condition(op.Unless)
+			if !unlessOK {
+				return
+			}
+			if unless {
+				return
+			}
+		}
 		yes, ok := s.condition(op.If)
 		if yes && ok {
 			s.failValue(s.find(op.If.Input), "guard-condition")
 		}
-	case "literal", "map", "invert":
+	case "literal", "map", "invert", "allow":
 		if v == nil {
 			return
 		}
@@ -287,9 +296,20 @@ func (s *stepPlan) precondition(op program.Operation) {
 			}
 			v.renamed = true
 		}
+		if op.Kind == "allow" {
+			for _, option := range op.Options {
+				if strings.EqualFold(decoded(v.pair.Value), option) {
+					return
+				}
+			}
+			s.failValue(v, "unsupported-option")
+		}
 	case "rename":
 		if v != nil {
-			v.renamed = true
+			yes, ok := s.condition(op.If)
+			if ok && yes {
+				v.renamed = true
+			}
 		}
 	case "drop":
 		if v == nil {
@@ -344,6 +364,10 @@ func (s *stepPlan) operation(op program.Operation) {
 		change["value"] = decoded(v.pair.Value)
 	case "rename":
 		if v == nil {
+			return
+		}
+		yes, _ := s.condition(op.If)
+		if !yes {
 			return
 		}
 		s.scalarEdit(v.pair.Key, op.Target, false)

@@ -3,7 +3,7 @@ kind: task-modernization
 source:
   spec: docs/spec/modernize-ado.md
   retirementUrl: https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/task-retirement
-retirementDate: "2026-10-15"
+retirementDate: "2026-11-24"
 removalDate: "2027-03-15"
 tasks:
   - task: AndroidBuild@1
@@ -136,7 +136,7 @@ tasks:
       - AzureMonitor@1
     action: "Migrate this step manually to AzureMonitor@1, reviewing the documented behavior and input differences."
     class: C
-    program: "manual \"The input sets are disjoint: ResourceType, resourceName, alertRules against filterType, resource, alertRule, severity, timeRange, alertState, monitorCondition. The task.json message points at the migration of classic alerts.\""
+    program: "manual \"Apart from the shared connectedServiceNameARM and ResourceGroupName, the inputs are disjoint: ResourceType, resourceName, alertRules against filterType, resource, alertRule, severity, timeRange, alertState, monitorCondition.\""
     sources:
       - https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/task-retirement
       - https://github.com/microsoft/azure-pipelines-tasks/blob/f1962f12fac2899b5d689967dda0d25523cc3ec4/Tasks/AzureMonitorV0/task.json
@@ -148,7 +148,7 @@ tasks:
       - AzureCLI@3
     action: "Migrate this step manually to either AzurePowerShell@5 or AzureCLI@3, and write the replacement script."
     class: C
-    program: "manual \"No equivalent task: both replacements run a script, which a person must write; the old inputs have no counterpart.\""
+    program: "manual \"No equivalent task: both replacements run a script, which a person must write; the NLB-specific inputs (ResourceGroupName, LoadBalancer, Action) have no counterpart and the connection maps to azureSubscription.\""
     sources:
       - https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/task-retirement
       - https://github.com/microsoft/azure-pipelines-tasks/blob/f1962f12fac2899b5d689967dda0d25523cc3ec4/Tasks/AzureNLBManagementV1/task.json
@@ -300,7 +300,7 @@ tasks:
       - DotNetCoreCLI@2
     action: "Replace DotNetCoreCLI@0 with DotNetCoreCLI@2 and review the replacement inputs before updating the pipeline."
     class: B
-    program: "literal command; pin publishTestResults = false if command = \"test\"; pin modifyOutputPath = false if command = \"publish\"; pin selectOrConfig = \"config\" if command = \"restore\""
+    program: "allow command { \"build\", \"push\", \"pack\", \"publish\", \"restore\", \"run\", \"test\", \"custom\" }; rename arguments -> restoreArguments if command = \"restore\"; pin publishTestResults = false if command = \"test\"; pin modifyOutputPath = false if command = \"publish\"; pin selectOrConfig = \"config\" if command = \"restore\""
     sources:
       - https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/task-retirement
       - https://github.com/microsoft/azure-pipelines-tasks/blob/bb868e8322c1b33dae72cb6850af023bb1e0f405/Tasks/DotNetCoreCLI/task.json
@@ -314,7 +314,7 @@ tasks:
       - DotNetCoreCLI@2
     action: "Replace DotNetCoreCLI@1 with DotNetCoreCLI@2 and review the replacement inputs before updating the pipeline."
     class: B
-    program: "literal command; pin publishTestResults = false if command = \"test\"; pin modifyOutputPath = false if command = \"publish\"; pin selectOrConfig = \"config\" if command = \"restore\""
+    program: "allow command { \"build\", \"push\", \"pack\", \"publish\", \"restore\", \"run\", \"test\", \"custom\" }; rename arguments -> restoreArguments if command = \"restore\"; pin publishTestResults = false if command = \"test\"; pin modifyOutputPath = false if command = \"publish\"; pin selectOrConfig = \"config\" if command = \"restore\""
     sources:
       - https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/task-retirement
       - https://github.com/microsoft/azure-pipelines-tasks/blob/8f51d167932725e1b5ee4052e9a6247aaf0d3624/Tasks/DotNetCoreCLI/task.json
@@ -409,7 +409,7 @@ tasks:
       - Gradle@4
     action: "Replace Gradle@1 with Gradle@4 and review the replacement inputs before updating the pipeline."
     class: B
-    program: "drop codeCoverageTool if codeCoverageTool = \"None\"; pin testResultsFiles = \"**/build/test-results/TEST-*.xml\" unless publishJUnitResults = \"false\""
+    program: "drop codeCoverageTool if codeCoverageTool = \"None\"; pin testResultsFiles = \"**/build/test-results/TEST-*.xml\" unless publishJUnitResults = \"false\"; pin sqGradlePluginVersion = \"2.0.1\" if sqAnalysisEnabled = \"true\"; review sqGradlePluginVersionChoice default = \"specify\"; review spotBugsAnalysisEnabled default = false"
     sources:
       - https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/task-retirement
       - https://github.com/microsoft/azure-pipelines-tasks/blob/ff18c120fda4929ded0c5c7d8517d432ac7876dc/Tasks/Gradle/task.json
@@ -420,20 +420,18 @@ tasks:
       - InstallAppleCertificate@2
     action: "Replace InstallAppleCertificate@0 with InstallAppleCertificate@2 and review the replacement inputs before updating the pipeline."
     class: B
-    program: "require keychainPassword if keychain != \"temp\"; review setUpPartitionIdACLForPrivateKey default = null; review opensslPkcsArgs default = \"\""
+    program: "require keychainPassword if keychain != \"temp\"; guard keychainPassword != \"\" unless keychain != \"temp\"; review setUpPartitionIdACLForPrivateKey default = null; review opensslPkcsArgs default = \"\""
     sources:
       - https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/task-retirement
       - https://github.com/microsoft/azure-pipelines-tasks/blob/001f56345dc97d851409f445005ba6152f2f10b7/Tasks/InstallAppleCertificate/task.json
       - https://github.com/microsoft/azure-pipelines-tasks/blob/f1962f12fac2899b5d689967dda0d25523cc3ec4/Tasks/InstallAppleCertificateV2/task.json
-    verify:
-      - V12
   - task: InstallAppleCertificate@1
     guid: "d2eff759-736d-4b7b-8554-7ba0960d49d6"
     replacement:
       - InstallAppleCertificate@2
     action: "Replace InstallAppleCertificate@1 with InstallAppleCertificate@2 and review the replacement inputs before updating the pipeline."
     class: B
-    program: "require keychainPassword if keychain != \"temp\"; review setUpPartitionIdACLForPrivateKey default = null; review opensslPkcsArgs default = \"\""
+    program: "require keychainPassword if keychain != \"temp\"; guard keychainPassword != \"\" unless keychain != \"temp\"; review setUpPartitionIdACLForPrivateKey default = null; review opensslPkcsArgs default = \"\""
     sources:
       - https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/task-retirement
       - https://github.com/microsoft/azure-pipelines-tasks/blob/cae4c15489d3601794b0ddde6837f5ef77479477/Tasks/InstallAppleCertificate/task.json
@@ -479,7 +477,7 @@ tasks:
       - Maven@4
     action: "Replace Maven@1 with Maven@4 and review the replacement inputs before updating the pipeline."
     class: B
-    program: "pin testResultsFiles = \"**/TEST-*.xml\" unless publishJUnitResults = \"false\"; pin mavenFeedAuthenticate = true; review allowBrokenSymbolicLinks default = true; review restoreOriginalPomXml default = false; review skipEffectivePom default = false; review isJacocoCoverageReportXML default = false"
+    program: "pin testResultsFiles = \"**/TEST-*.xml\" unless publishJUnitResults = \"false\"; pin mavenFeedAuthenticate = true; review allowBrokenSymbolicLinks default = true; review restoreOriginalPomXml default = false; review skipEffectivePom default = false; review isJacocoCoverageReportXML default = false; review spotBugsAnalysisEnabled default = false; review ConnectedServiceName default = \"\""
     sources:
       - https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/task-retirement
       - https://github.com/microsoft/azure-pipelines-tasks/blob/ff18c120fda4929ded0c5c7d8517d432ac7876dc/Tasks/Maven/task.json
@@ -490,7 +488,7 @@ tasks:
       - Maven@4
     action: "Replace Maven@2 with Maven@4 and review the replacement inputs before updating the pipeline."
     class: B
-    program: "pin testResultsFiles = \"**/TEST-*.xml\" unless publishJUnitResults = \"false\"; pin mavenFeedAuthenticate = true; review skipEffectivePom default = false; review spotBugsAnalysisEnabled default = false; review ConnectedServiceName default = null"
+    program: "pin testResultsFiles = \"**/TEST-*.xml\" unless publishJUnitResults = \"false\"; pin mavenFeedAuthenticate = true; review skipEffectivePom default = false; review spotBugsAnalysisEnabled default = false; review ConnectedServiceName default = \"\""
     sources:
       - https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/task-retirement
       - https://github.com/microsoft/azure-pipelines-tasks/blob/f1962f12fac2899b5d689967dda0d25523cc3ec4/Tasks/MavenV2/task.json
@@ -567,7 +565,7 @@ tasks:
       - PackerBuild@1
     action: "Replace PackerBuild@0 with PackerBuild@1 and review the replacement inputs before updating the pipeline."
     class: B
-    program: "pin isManagedImage = false; pin additionalBuilderParameters = \"{}\"; review canDeleteTempFolder default = false; review packerVersion default = null; review imageId default = null"
+    program: "pin isManagedImage = false; pin additionalBuilderParameters = \"{}\"; review canDeleteTempFolder default = false; review packerVersion default = \"\"; review imageId default = \"\""
     sources:
       - https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/task-retirement
       - https://github.com/microsoft/azure-pipelines-tasks/blob/f1962f12fac2899b5d689967dda0d25523cc3ec4/Tasks/PackerBuildV0/task.json
@@ -588,7 +586,7 @@ tasks:
       - PowerShellOnTargetMachines@3
     action: "Migrate this step manually to PowerShellOnTargetMachines@3, reviewing the documented behavior and input differences."
     class: C
-    program: "manual \"The input sets differ wholesale (EnvironmentName, AdminUserName, AdminPassword, Protocol, ResourceFilteringMethod, MachineNames against Machines, UserName, UserPassword, CommunicationProtocol, ScriptType, InlineScript, ...).\""
+    program: "manual \"Most inputs are renamed or reworked (EnvironmentName, AdminUserName, AdminPassword, Protocol, ResourceFilteringMethod, MachineNames against Machines, UserName, UserPassword, CommunicationProtocol, ScriptType, InlineScript, ...), while ScriptPath, ScriptArguments, SessionVariables and RunPowershellInParallel are shared and InitializationScriptPath maps to InitializationScript.\""
     sources:
       - https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/task-retirement
       - https://github.com/microsoft/azure-pipelines-tasks/blob/f1962f12fac2899b5d689967dda0d25523cc3ec4/Tasks/PowerShellOnTargetMachinesV1/task.json
@@ -599,13 +597,11 @@ tasks:
       - PublishSymbols@2
     action: "Replace PublishSymbols@1 with PublishSymbols@2 and review the replacement inputs before updating the pipeline."
     class: B
-    program: "require SymbolsPath; require SymbolsFolder; invert SkipIndexing -> IndexSources; add SymbolServerType = \"FileShare\""
+    program: "invert SkipIndexing -> IndexSources; add SymbolServerType = \"FileShare\""
     sources:
       - https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/task-retirement
       - https://github.com/microsoft/azure-pipelines-tasks/blob/381a7076fe7cc76cad1a2daaf4709d09455e30ef/Tasks/PublishSymbols/task.json
       - https://github.com/microsoft/azure-pipelines-tasks/blob/f1962f12fac2899b5d689967dda0d25523cc3ec4/Tasks/PublishSymbolsV2/task.json
-    verify:
-      - V9
   - task: PublishToAzureServiceBus@0
     guid: "ba761f24-cbd6-48cb-92f3-fc13396405b1"
     replacement:
@@ -790,7 +786,7 @@ tasks:
       - Xcode@5
     action: "Replace Xcode@4 with Xcode@5 and review the replacement inputs before updating the pipeline."
     class: B
-    program: "pin useXcpretty = false; pin destinationSimulators = \"iPhone 7\" if destinationPlatformOption != \"default\" unless destinationTypeOption = \"devices\""
+    program: "guard destinationPlatform != \"\" unless destinationPlatformOption = \"custom\"; pin useXcpretty = false; pin destinationSimulators = \"iPhone 7\" if destinationPlatformOption != \"default\" unless destinationTypeOption = \"devices\""
     sources:
       - https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/task-retirement
       - https://github.com/microsoft/azure-pipelines-tasks/blob/dc4388de8062b62a9cb5f034fe0cb471871882a4/Tasks/Xcode/task.json
@@ -803,7 +799,7 @@ tasks:
       - Xcode@5
     action: "Migrate this step manually to Xcode@5, reviewing the documented behavior and input differences."
     class: C
-    program: "manual \"A packaging-only task (appName, ipaName, provisioningProfile, appPath, ipaPath) against a build task whose packaging is packageApp/exportOptions; no input maps one to one.\""
+    program: "manual \"A packaging-only task against a build task whose packaging is packageApp/exportOptions; appName, ipaName, provisioningProfile, appPath and ipaPath have no one-to-one mapping; sdk is shared (default changes from iphoneos to $(SDK)).\""
     sources:
       - https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/task-retirement
       - https://github.com/microsoft/azure-pipelines-tasks/blob/cc4b3496fd41883b1d17bd1368b942c79e3e6a4d/Tasks/XcodePackageiOS/task.json

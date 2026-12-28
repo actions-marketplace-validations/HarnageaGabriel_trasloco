@@ -17,13 +17,13 @@ M2-A is a deliberately thin end-to-end subset. Anything outside it MUST become a
 | Workflow | `name`, `on`, explicit top-level `permissions`, workflow `env`, `jobs` |
 | Triggers | `push` and `pr` triggers: branch include/exclude, tag include/exclude, path include/exclude |
 | Jobs | explicit `needs` graph (including the stage-derived edges of section 5.4), `name`, `runs-on` from hosted-image requirements, `timeout-minutes`, `continue-on-error`, job `env` |
-| Steps | `run` with shells `bash`, `pwsh`, `powershell`, `cmd`; `checkout` of `self`; step `env`, `working-directory`, `timeout-minutes`, `continue-on-error`, `name` |
+| Steps | `run` with shells `bash`, `pwsh`, `powershell`, `cmd`; `checkout` of `self`; supported setup actions and same-run artifact upload/download actions with safe literal inputs; step `env`, `working-directory`, `timeout-minutes`, `continue-on-error`, `name` |
 | Variables | literal non-secret variables to `env`; secret references as `${{ secrets.NAME }}` in step `env` only |
 | Conditions | `success()`, `failure()`, `always()`, `cancelled()`, `and`/`or`/`not`, `eq`/`ne`, `contains`/`startsWith`/`endsWith` over step-visible literal variables |
 
 ### 1.2 Out of scope (explicit disposition required)
 
-Scheduled, manual, upstream, webhook and other triggers; `pull_request_target`/`workflow_run` (never emitted, INV-09); task (`action`) steps and the catalog; artifact, cache, raw and protocol-operation steps; `run` steps carrying `operations`; checkout of another repository, checkout `path`, sparse checkout; matrix and parallel strategies; job containers and services; deployment jobs and environments; job outputs and `OutputRef`; reusable-workflow calls (`Job.uses`); `concurrency`; job-level `permissions` (except behind approval, section 5.12); variable groups; macro expansion; pipeline inputs; relational comparisons and `format`/`join`; opaque conditions. Section 5 states the disposition of each.
+Scheduled, manual, upstream, webhook and other triggers; `pull_request_target`/`workflow_run` (never emitted, INV-09); unsupported task (`action`) steps; artifact/cache/raw/protocol-operation step kinds; `run` steps carrying `operations`; checkout of another repository, checkout `path`, sparse checkout; matrix and parallel strategies; job containers and services; deployment jobs and environments; job outputs and `OutputRef`; reusable-workflow calls (`Job.uses`); `concurrency`; job-level `permissions` (except behind approval, section 5.12); variable groups; macro expansion; pipeline inputs; relational comparisons and `format`/`join`; opaque conditions. Section 5 states the disposition of each.
 
 ### 1.3 Relationship to other specifications
 
@@ -61,6 +61,10 @@ Every semantic vector and mapping row cites these pages. "Read" means read on 20
 | AZ-BASH | https://learn.microsoft.com/en-us/azure/devops/pipelines/yaml-schema/steps-bash |
 | AZ-CHK | https://learn.microsoft.com/en-us/azure/devops/pipelines/yaml-schema/steps-checkout |
 | AZ-SEC | https://learn.microsoft.com/en-us/azure/devops/pipelines/process/set-secret-variables |
+| AZ-NODE | https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/node-tool-v0 |
+| AZ-PY | https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/use-python-version-v0 |
+| GH-NODE | https://github.com/actions/setup-node |
+| GH-PY | https://github.com/actions/setup-python |
 
 ## 2. Contract
 
@@ -91,7 +95,7 @@ Each IR node of these kinds receives exactly one disposition under a stable ID: 
 | `emitted` | Rendered in the file with the semantics of the mapping rule | the mapping's grade |
 | `default` | Not rendered because the GitHub default is identical (for example `if: success()`) | `exact` |
 | `placeholder` | The node's body is replaced by the failing placeholder of section 2.5 | `needs-manual` |
-| `dropped` | Not rendered, with a diagnostic stating what behavior is lost | `approximated` or `unsupported` as the rule states |
+| `dropped` | Not rendered, with a diagnostic stating what behavior is lost | `approximated`, `needs-manual` or `unsupported` as the rule states |
 | `carried` | The reader already recorded the loss in `extensions`; the emitter renders the rest and adds no diagnostic | the node's recorded fidelity |
 
 Conservation (INV-12) is decidable without re-parsing: (1) every qualified IR node ID and present feature ID appears exactly once in `dispositions`; (2) every `OutputElement.nodeID` appears in `dispositions`; (3) every `emitted` disposition produces at least one output element for its node. A property test walks the IR and writer records to evaluate this predicate. Strict/no-file results have no `emitted` dispositions.
@@ -202,11 +206,16 @@ Fidelity grades are those of [README.md](README.md). "Exact" means equivalent wi
 | `Step` `run` | `run:` + `shell:` | exact | AZ-SCR, AZ-BASH, GH-WS | Section 5.7. |
 | `Step` `checkout` (self) | `uses: actions/checkout@<sha> # <version>` + `with:` | exact | AZ-CHK, GH-CHK | Section 5.8. |
 | `Step` `checkout` other repository, `path` | step placeholder | needs-manual | AZ-CHK | `TRL-CONV-0003`. |
-| `Step` `action` | step placeholder | needs-manual | n/a | `TRL-CAT-0001`; the catalog is M2-C. |
+| `Step` `action` `NodeTool@0` | `uses: actions/setup-node@<sha>` with `node-version`, `check-latest` | exact | AZ-NODE, GH-NODE | Supported literal `versionSpec`; unsupported inputs or macro/expression versions are a `TRL-CONV-0003` placeholder. |
+| `Step` `action` `UsePythonVersion@0` | `uses: actions/setup-python@<sha>` with `python-version`, `allow-prereleases`, `architecture` | exact | AZ-PY, GH-PY | Supported literal `versionSpec`; unsupported inputs or macro/expression versions are a `TRL-CONV-0003` placeholder. |
+| `Step` `action` `UseDotNet@2` | `uses: actions/setup-dotnet@<sha>` with `dotnet-version` | exact | AZ-DOTNET, GH-DOTNET | Only literal SDK `version`; `runtime`, `useGlobalJson`, preview, lookup, path, VS and timeout inputs are placeholders. |
+| `Step` `action` `DotNetCoreCLI@2` | `run: dotnet <command> <project> [arguments]`, `shell: bash` | exact | AZ-DOTNET, GH-WS | Only literal `restore`, `build`, `test`, or `publish`, one literal relative non-glob project and safe arguments. Omitted projects, feeds/authentication, custom commands and unsupported inputs are placeholders. `test` requires explicit `publishTestResults: false`; `publish` requires explicit `publishWebProjects`, `zipAfterPublish` and `modifyOutputPath` all `false`, because their Azure defaults change behavior. |
+| `Step` `action` artifact tasks | `actions/upload-artifact` / `actions/download-artifact` | approximated | AZ-ART, GH-ART | Only safe literals: pipeline/container upload location, current download source, relative path, and no in-artifact filter. `PublishBuildArtifacts` defaults its name to `drop`; `PublishPipelineArtifact` needs `artifact`; duplicate upload names and unsupported/default paths are placeholders. |
+| `Step` `action` (other) | step placeholder | needs-manual | n/a | `TRL-CAT-0001`; the catalog is M2-C. |
 | `Step` `artifactPublish`, `artifactRestore`, `cache`, `raw`, protocol operations | step placeholder | needs-manual | n/a | `TRL-CONV-0003`. |
 | `Step.if` | `if:` | exact or approximated | GH-EX, AZ-COND | Section 5.10. |
 | `Step.env` | `env:` | exact | GH-WS, AZ-SCR | Secret and macro rules in 5.9. |
-| `Step.timeout` | `timeout-minutes:` | exact | GH-WS, AZ-SCR | Same rounding as the job. |
+| `Step.timeout` | `timeout-minutes:` | exact or approximated | GH-WS, AZ-SCR | Same rounding as the job. |
 | `Step.continueOnError` | `continue-on-error: true` | exact | GH-WS, AZ-SCR | `false` is the default and is omitted. |
 | `Step.retry` > 0 | none | approximated | GH-WS | GitHub has no native step retry; `TRL-CONV-0001`. |
 | `Variable` literal | `env` entry | exact | AZ-JOBS | |
@@ -1388,6 +1397,14 @@ jobs:
 | EMITV-048 | script emitting a `##vso` logging command | step placeholder | `TRL-CONV-0003` | n/a |
 | EMITV-049 | Azure macros in a script and a working directory; shell `$(date)` | all three macro steps are placeholders | `TRL-CONV-0003` x3 | AZ-EXPR |
 | EMITV-050 | `enabled: false` | `if: ${{ false }}` | none | GH-EX |
+| EMITV-083 | `NodeTool@0`: literal version with `checkLatest`; unsupported mirror | pinned setup-node with input; second step placeholder | `TRL-CONV-0003` | AZ-NODE, GH-NODE |
+| EMITV-084 | `UsePythonVersion@0`: literal version with supported options; macro version | pinned setup-python with inputs; second step placeholder | `TRL-CONV-0003` | AZ-PY, GH-PY |
+| EMITV-085 | `PublishPipelineArtifact@1`: literal relative path; macro path | pinned upload-artifact with error-on-empty; second step placeholder | `TRL-CONV-0001`, `TRL-CONV-0003` | AZ-ART, GH-ART |
+| EMITV-086 | `PublishBuildArtifacts@1`: Container; FilePath location | pinned upload-artifact with `drop` default; second step placeholder | `TRL-CONV-0001`, `TRL-CONV-0003` | AZ-ART, GH-ART |
+| EMITV-087 | `DownloadPipelineArtifact@1/@2`: non-default pattern; specific source | both steps placeholders | `TRL-CONV-0003` | AZ-ART, GH-ART |
+| EMITV-088 | `UseDotNet@2`: literal SDK version; runtime package | pinned setup-dotnet; second step placeholder | `TRL-CONV-0003` | AZ-DOTNET, GH-DOTNET |
+| EMITV-089 | `DotNetCoreCLI@2`: build with a literal project and safe flags; test default result publishing | `dotnet build` run step; second step placeholder | `TRL-CONV-0003` | AZ-DOTNET, GH-WS |
+| EMITV-091 | `NuGetCommand@2` restore on a Windows runner: literal solution with flags or a nuget.config; internal feed | two `nuget restore` run steps; third step placeholder | `TRL-CONV-0001`, `TRL-CONV-0003` | AZ-DOTNET, GH-WS |
 
 #### EMITV-036
 
@@ -1804,6 +1821,280 @@ jobs:
       - if: '${{ false }}'
         shell: 'bash --noprofile --norc {0}'
         run: echo off
+```
+
+#### EMITV-083
+
+```yaml ado
+trigger: none
+pool:
+  vmImage: ubuntu-22.04
+steps:
+  - task: NodeTool@0
+    inputs:
+      versionSpec: 20.x
+      checkLatest: true
+  - task: NodeTool@0
+    inputs:
+      versionSpec: 20.x
+      nodejsMirror: https://mirror.example.test
+```
+
+```yaml gha fragment
+jobs:
+  __default:
+    steps:
+      - {}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 20.x
+          check-latest: true
+      - placeholder: TRL-CONV-0003
+```
+
+#### EMITV-084
+
+```yaml ado
+trigger: none
+pool:
+  vmImage: ubuntu-22.04
+steps:
+  - task: UsePythonVersion@0
+    inputs:
+      versionSpec: '3.12'
+      allowUnstable: false
+      architecture: x64
+  - task: UsePythonVersion@0
+    inputs:
+      versionSpec: $(MY_SECRET)
+```
+
+```yaml gha fragment
+jobs:
+  __default:
+    steps:
+      - {}
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+          allow-prereleases: false
+          architecture: x64
+      - placeholder: TRL-CONV-0003
+```
+
+#### EMITV-085
+
+```yaml ado
+trigger: none
+pool:
+  vmImage: ubuntu-22.04
+steps:
+  - task: PublishPipelineArtifact@1
+    inputs:
+      targetPath: dist
+      artifact: release
+  - task: PublishPipelineArtifact@1
+    inputs:
+      targetPath: $(Pipeline.Workspace)
+      artifact: release
+```
+
+```yaml gha fragment
+jobs:
+  __default:
+    steps:
+      - {}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release
+          path: dist
+          if-no-files-found: error
+      - placeholder: TRL-CONV-0003
+```
+
+#### EMITV-086
+
+```yaml ado
+trigger: none
+pool:
+  vmImage: ubuntu-22.04
+steps:
+  - task: PublishBuildArtifacts@1
+    inputs:
+      PathtoPublish: dist
+  - task: PublishBuildArtifacts@1
+    inputs:
+      PathtoPublish: dist
+      publishLocation: FilePath
+```
+
+```yaml gha fragment
+jobs:
+  __default:
+    steps:
+      - {}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: drop
+          path: dist
+          if-no-files-found: error
+      - placeholder: TRL-CONV-0003
+```
+
+#### EMITV-087
+
+```yaml ado
+trigger: none
+pool:
+  vmImage: ubuntu-22.04
+steps:
+  - task: DownloadPipelineArtifact@2
+    inputs:
+      source: current
+      artifact: release
+      path: downloaded
+      patterns: '**/*.zip'
+  - task: DownloadPipelineArtifact@1
+    inputs:
+      buildType: specific
+      artifactName: release
+      targetPath: downloaded
+```
+
+```yaml gha fragment
+jobs:
+  __default:
+    steps:
+      - {}
+      - placeholder: TRL-CONV-0003
+      - placeholder: TRL-CONV-0003
+```
+
+#### EMITV-088
+
+```yaml ado
+trigger: none
+pool:
+  vmImage: ubuntu-22.04
+steps:
+  - task: UseDotNet@2
+    inputs:
+      version: 8.0.x
+  - task: UseDotNet@2
+    inputs:
+      packageType: runtime
+      version: 8.0.x
+```
+
+```yaml gha fragment
+jobs:
+  __default:
+    steps:
+      - {}
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68
+        with:
+          dotnet-version: 8.0.x
+      - placeholder: TRL-CONV-0003
+```
+
+#### EMITV-089
+
+```yaml ado
+trigger: none
+pool:
+  vmImage: ubuntu-22.04
+steps:
+  - task: DotNetCoreCLI@2
+    inputs:
+      command: build
+      projects: src/app/app.csproj
+      arguments: --configuration Release --no-restore
+  - task: DotNetCoreCLI@2
+    inputs:
+      command: test
+      projects: src/app/app.csproj
+```
+
+```yaml gha fragment
+jobs:
+  __default:
+    steps:
+      - {}
+      - shell: bash
+        run: dotnet build src/app/app.csproj --configuration Release --no-restore
+      - placeholder: TRL-CONV-0003
+```
+
+#### EMITV-090
+
+```yaml ado
+trigger: none
+pool:
+  vmImage: ubuntu-22.04
+steps:
+  - task: Cache@2
+    inputs:
+      key: npm | "package-lock.json" | $(Agent.OS) | src/*.lock, src/*.json
+      restoreKeys: |
+        npm | $(Agent.OS) |
+      path: node_modules
+  - task: Cache@2
+    inputs:
+      key: $(CACHE_KEY)
+      path: $(Pipeline.Workspace)/cache
+```
+
+```yaml gha fragment
+jobs:
+  __default:
+    steps:
+      - {}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: "npm-package-lock.json-${{ runner.os }}-${{ hashFiles('src/*.lock', 'src/*.json') }}"
+          path: node_modules
+          restore-keys: |-
+            npm-${{ runner.os }}-
+      - placeholder: TRL-CONV-0003
+```
+
+#### EMITV-091
+
+```yaml ado
+trigger: none
+pool:
+  vmImage: windows-2022
+steps:
+  - task: NuGetCommand@2
+    inputs:
+      command: restore
+      solution: src/App.sln
+      restoreDirectory: packages
+      noCache: true
+  - task: NuGetCommand@2
+    inputs:
+      command: restore
+      feedsToUse: config
+      restoreSolution: src/App.sln
+      nugetConfigPath: nuget.config
+  - task: NuGetCommand@2
+    inputs:
+      command: restore
+      restoreSolution: src/App.sln
+      feedsToUse: select
+      vstsFeed: Contoso/Feed
+```
+
+```yaml gha fragment
+jobs:
+  __default:
+    steps:
+      - {}
+      - shell: bash
+        run: nuget restore src/App.sln -NoCache -PackagesDirectory packages -Verbosity detailed -Source https://api.nuget.org/v3/index.json
+      - shell: bash
+        run: nuget restore src/App.sln -Verbosity detailed -ConfigFile nuget.config
+      - placeholder: TRL-CONV-0003
 ```
 
 ### 7.5 Variables, environment and secrets
@@ -2750,4 +3041,3 @@ Historical pre-T1 findings. O-1/2/3/5/6/7 are resolved at the specification leve
 | O-8 | normalize-ado.md steps and jobs | Step `name` defaults to the step ID (`step-N`), and a stage job has ID `<stage>.<job>` but name `<job>`, so "name differs from ID" is an imperfect test for "the author wrote a display name". | Emit `name` iff it differs from the ID (section 4.1 rule 5). | Add an explicit "has display name" marker, or omit the default name. |
 | O-9 | normalize-ado.md variable groups | A group import is an ordinary `Variable` named after the group with scope `group` and the group name as its value, which looks like a variable. | Discriminate by scope (section 5.9 rule 4). | A dedicated IR node (already a VERIFY there). |
 | O-10 | normalize-ado.md `condition`; ir.md `RefExpr` | `variables['Build.SourceBranch']` yields the one-segment path `["Build.SourceBranch"]` while `variables.Build.SourceBranch` yields `["Build","SourceBranch"]`: one variable, two spellings. | Only one-segment paths of declared literals are translated; both spellings of a predefined variable are placeholders. | Normalize paths in the reader (join on `.`). |
-

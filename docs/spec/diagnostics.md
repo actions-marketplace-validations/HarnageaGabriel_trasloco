@@ -173,46 +173,47 @@ Validation rules: unique `code`; `area` matches code; `status != active` require
 
 | Code | Sev | Fid | Exit | Title | Remediation |
 |---|---|---|---|---|---|
-| TRL-PARSE-0001 | error | - | E | YAML syntax error | Fix the syntax at the reported line/column. |
-| TRL-PARSE-0002 | warning | - | - | Unknown key preserved as extension | Check for typos; the key is carried in `x-<provider>` extensions. |
-| TRL-PARSE-0003 | error | - | E | Duplicate mapping key | Remove the duplicate key. |
-| TRL-PARSE-0004 | warning | - | - | Invalid UTF-8 replaced | Re-save the file as UTF-8. Lossy decoding is reported, never silent. |
-| TRL-PARSE-0005 | error | - | E | File exceeds size limit | Split the file; limit is 20 MiB per file. |
-| TRL-PARSE-0006 | error | - | E | YAML value has unexpected type | Use the value type required by the dialect at this position. |
-| TRL-PARSE-0007 | error | - | E | YAML alias expansion limit exceeded | Reduce aliases or raise the trusted-input expansion limit. |
-| TRL-PARSE-0008 | error | - | E | YAML anchors and aliases are not allowed | Remove the anchor or alias for this YAML dialect. |
-| TRL-PARSE-0009 | error | - | E | YAML merge keys are not allowed | Replace the merge key with explicit mapping entries. |
-| TRL-PARSE-0010 | error | - | E | YAML nesting depth limit exceeded | Reduce nesting or raise the trusted-input depth limit. |
-| TRL-PARSE-0011 | error | - | E | Required key is missing | Add the required key at the reported position. |
-| TRL-PARSE-0012 | error | - | E | Value is not one of the allowed values | Use one of the documented values for this key. |
-| TRL-PARSE-0013 | error | - | E | Insertion directive is out of place | Place elseif and else directly after an if or elseif directive, and give each directive a body. |
-| TRL-PARSE-0014 | error | - | E | Mapping selects more than one alternative | Keep exactly one selecting key, such as one step keyword or one pipeline shape. |
-| TRL-PARSE-0015 | error | - | E | Task reference is malformed | Write the task as Name@MajorVersion, Name@Major.Minor.Patch, or GUID@MajorVersion. |
+| TRL-PARSE-0001 | error | - | E | YAML syntax error | Fix the YAML syntax error at the reported line and column, then rerun the conversion. |
+| TRL-PARSE-0002 | warning | - | - | Unknown key preserved as extension | Correct or remove the unknown key; it is preserved unchanged in `x-azure-pipelines` extensions and not converted. |
+| TRL-PARSE-0003 | error | - | E | Duplicate mapping key | Remove the duplicate key at the reported position; keys are case-insensitive and the first definition wins. |
+| TRL-PARSE-0004 | warning | - | - | Invalid UTF-8 replaced | Re-save the file as UTF-8; invalid bytes are replaced with U+FFFD before parsing. |
+| TRL-PARSE-0005 | error | - | E | File exceeds size limit | Split the pipeline file so it is at most `params.limit` bytes (the file is `params.size` bytes). |
+| TRL-PARSE-0006 | error | - | E | YAML value has unexpected type | Replace the value with the YAML kind named in `params.expected` (found `params.actual`), then rerun the conversion. |
+| TRL-PARSE-0007 | error | - | E | YAML alias expansion limit exceeded | Reduce or remove aliases so the YAML document can be expanded safely, then rerun the conversion. |
+| TRL-PARSE-0008 | error | - | E | YAML anchors and aliases are not allowed | Remove the YAML anchor or alias at the reported position; Azure Pipelines files must not use anchors or aliases. |
+| TRL-PARSE-0009 | error | - | E | YAML merge keys are not allowed | Replace the `<<` merge key at the reported position with explicit mapping entries. |
+| TRL-PARSE-0010 | error | - | E | YAML nesting depth limit exceeded | Reduce nesting to at most `params.limit` levels, then rerun the conversion. |
+| TRL-PARSE-0011 | error | - | E | Required key is missing | Add the missing key named in `params.key` (alternatives are separated by `|`) to the `params.context` mapping. |
+| TRL-PARSE-0012 | error | - | E | Value is not one of the allowed values | Replace the reported value with one the field accepts: `true` or `false` for a boolean field, otherwise one of the documented values for that key. |
+| TRL-PARSE-0013 | error | - | E | Insertion directive is out of place | Write the `params.directive` directive directly after an `if` or `elseif` in the same block, and give each directive a non-empty body. |
+| TRL-PARSE-0014 | error | - | E | Mapping selects more than one alternative | Resolve the conflicting keys in `params.keys`: keep a single selecting key per mapping, and remove `maxParallel` unless `matrix` is set. |
+| TRL-PARSE-0015 | error | - | E | Task reference is malformed | Rewrite the task reference in `params.reference` as `Name@MajorVersion`, `Name@Major.Minor.Patch`, or `GUID@MajorVersion`. |
+| TRL-PARSE-0016 | error | - | E | Stage, job, or deployment identifier is malformed | Rename the `params.kind` identifier in `params.identifier` to start with a letter or underscore and use only letters, digits, underscores, and (for repository, pipeline, container, and step identifiers) hyphens; do not name a deployment `deploy`. |
 
 ### EXPR
 
 | Code | Sev | Fid | Exit | Title | Remediation |
 |---|---|---|---|---|---|
-| TRL-EXPR-0001 | error | - | E | Expression syntax error | Fix the expression at the reported column. |
-| TRL-EXPR-0002 | warning | nm | B | Expression function has no target equivalent | Rewrite the logic manually; the step is emitted as a failing placeholder. |
-| TRL-EXPR-0003 | warning | ap | - | Expression evaluation phase differs on target | Review: compile-time vs runtime evaluation semantics differ. |
-| TRL-EXPR-0004 | warning | un | - | Expression cannot be translated | Rewrite manually; original text kept in a comment. |
-| TRL-EXPR-0005 | error | - | E | Expression type error | Fix operand types per the dialect rules. |
+| TRL-EXPR-0001 | error | - | E | Expression syntax error | Fix the Azure Pipelines expression at the reported position: correct its syntax, function names and argument count, use status functions only where their arguments and context are valid, and place each `${{ elseif }}`/`${{ else }}` directive directly after an `if` or `elseif` as a mapping key. |
+| TRL-EXPR-0002 | warning | nm | B | Expression function has no target equivalent | Rewrite the condition or `env` value with an expression the emitter translates (supported functions of literals and step-visible variables for `condition`, or a literal or secrets reference for `env`), or replace the affected step or job manually; it is emitted as a failing placeholder. |
+| TRL-EXPR-0003 | warning | ap | - | Expression evaluation phase differs on target | Review the translated expression: its evaluation phase (compile time or runtime) differs from Azure Pipelines, so verify the value is available when GitHub Actions evaluates it or move the logic into a step. |
+| TRL-EXPR-0004 | warning | un | - | Expression cannot be translated | Rewrite the condition using portable Azure Pipelines expressions that GitHub Actions supports, or replace the affected step or job manually; the condition is retained as opaque text and the node is emitted as a failing placeholder. |
+| TRL-EXPR-0005 | error | - | E | Expression type error | Fix the value at the reported position: give it the type or shape the field accepts (mapping, list, scalar, or string template path), resolve expression type errors, remove runtime expressions and unexpanded directives from compile-time-only positions, and avoid unsupported `each`/`insert` directives or excessive nesting; then rerun the conversion. |
 
 ### TPL
 
 | Code | Sev | Fid | Exit | Title | Remediation |
 |---|---|---|---|---|---|
-| TRL-TPL-0001 | error | - | E | Template not found | Check the path, `@alias` and `ref`. |
-| TRL-TPL-0002 | error | - | E | Template cycle detected | Remove the circular `template:` reference. |
-| TRL-TPL-0003 | error | - | E | Template limit exceeded | Reduce nesting/size; limits: 100 files, 100 levels, 20 MiB. |
-| TRL-TPL-0004 | warning | nm | B | Cross-repository template cannot be resolved | Grant read access or provide the repo via `--template-repo`; pipeline is blocked. |
-| TRL-TPL-0005 | error | - | E | Template parameter type mismatch | Fix the value passed to the parameter. |
-| TRL-TPL-0006 | warning | nm | B | Template path is dynamic | Make the path static or convert manually. |
-| TRL-TPL-0007 | error | - | E | Template repository alias is unknown | Declare the alias under resources.repositories and map it to a source root. |
-| TRL-TPL-0008 | error | - | E | Template parameter is unknown or missing | Pass only declared parameters and supply every parameter that has no default. |
-| TRL-TPL-0009 | error | - | E | Template does not define the requested content | Reference a template whose top-level key matches the place it is used (steps, jobs, stages or variables). |
-| TRL-TPL-0010 | warning | - | - | Duplicate mapping key produced by template expansion | Remove the duplicate; the last value wins in the resolved output. |
+| TRL-TPL-0001 | error | - | E | Template not found | Use a repository-relative path that exists, stays inside the repository root, and parses as YAML; check any `@alias` and `ref` on the `template:` reference and rerun the conversion. |
+| TRL-TPL-0002 | error | - | E | Template cycle detected | Remove the circular `template:` reference shown in `params.chain` so no template includes itself directly or indirectly, then rerun the conversion. |
+| TRL-TPL-0003 | error | - | E | Template limit exceeded | Reduce template nesting, included file count, or expansion size so it stays within the limit reported in `params.limit` (defaults: 100 levels, 100 files, 20 MiB), then rerun the conversion. |
+| TRL-TPL-0004 | warning | nm | B | Cross-repository template cannot be resolved | Grant the converter read access to the referenced repository and provide its contents at the mapped source root, then rerun the conversion; the pipeline stays blocked until the cross-repository template resolves. |
+| TRL-TPL-0005 | error | - | E | Template parameter type mismatch | Change the value passed for `params.parameter`, or its declared default, so that it matches the declared type and, when the template defines allowed values, is one of those values, then rerun the conversion. |
+| TRL-TPL-0006 | warning | nm | B | Template path is dynamic | Replace the dynamic `template:` path with a static repository-relative path so the template can be resolved, or convert the affected step or job manually. |
+| TRL-TPL-0007 | error | - | E | Template repository alias is unknown | Declare the template repository alias reported in `params.alias` under `resources.repositories` and map it to a source root, then rerun the conversion. |
+| TRL-TPL-0008 | error | - | E | Template parameter is unknown or missing | Pass only declared template parameters and supply a value for `params.parameter` when it has no default, then rerun the conversion. |
+| TRL-TPL-0009 | error | - | E | Template does not define the requested content | Make the referenced template define the top-level section matching the place it is used (the plural of `params.kind`: `steps`, `jobs`, or `stages`), then rerun the conversion. |
+| TRL-TPL-0010 | warning | - | - | Duplicate mapping key produced by template expansion | Remove or rename the duplicate key reported in `params.key` so expansion produces it once; when duplicates occur, the last value wins. |
 
 ### VAR
 
@@ -279,10 +280,10 @@ Validation rules: unique `code`; `area` matches code; `status != active` require
 
 | Code | Sev | Fid | Exit | Title | Remediation |
 |---|---|---|---|---|---|
-| TRL-MOD-0001 | warning | ex | - | Retired task with a drop-in replacement | Use the replacement task named in the report; the inputs are identical. |
-| TRL-MOD-0002 | warning | ap | - | Retired task whose replacement needs input changes | Use the replacement task and change its inputs as described in the report; test the pipeline. |
-| TRL-MOD-0003 | warning | nm | - | Retired task needs a manual migration | Use `replacements` and follow `action`; no automatic mapping is documented. |
-| TRL-MOD-0004 | error | nm | - | Retired task has no replacement task | Follow the official guidance in `action`. |
+| TRL-MOD-0001 | warning | ex | - | Retired task with a drop-in replacement | Use the task named in `params.to`; the inputs are identical. |
+| TRL-MOD-0002 | warning | ap | - | Retired task whose replacement needs input changes | Use `params.to`, apply `params.changes`, review `params.review`, and test the pipeline. |
+| TRL-MOD-0003 | warning | nm | - | Retired task needs a manual migration | Use `params.replacements`; no automatic mapping is documented. |
+| TRL-MOD-0004 | error | nm | - | Retired task has no replacement task | Follow the official guidance in `params.guidance`. |
 | TRL-MOD-0005 | warning | nm | - | Task reference is not static or names a retired task as a string | Replace the retired task by hand where the value is used. |
 | TRL-MOD-0006 | warning | nm | - | Input cannot be migrated automatically | Change the input named in `params.input` by hand, then re-run. |
 | TRL-MOD-0007 | warning | ap | - | Input unknown to the retired task preserved | Check the input name for typos. |
